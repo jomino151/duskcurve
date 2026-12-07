@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-07
+
 ### Added
 
 - The rule dialog can fill in the app from a menu of open apps. Needs extension version 3, so log out and back in after upgrading.
@@ -65,7 +67,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - Per-display overrides, timed manual temperatures, and app and fullscreen rules through a GNOME Shell extension.
 - GTK4/libadwaita GUI, and `install.sh` / `uninstall.sh`.
 
-[Unreleased]: https://github.com/jomino151/duskcurve/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/jomino151/duskcurve/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/jomino151/duskcurve/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/jomino151/duskcurve/compare/v1.0.4...v1.1.0
 [1.0.4]: https://github.com/jomino151/duskcurve/compare/v1.0.3...v1.0.4
 [1.0.3]: https://github.com/jomino151/duskcurve/compare/v1.0.2...v1.0.3
