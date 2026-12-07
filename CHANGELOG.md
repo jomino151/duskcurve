@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+
+- The installer now enables the shell extension on a first install. Before, it stayed off after logging back in and window rules did nothing. If you installed 1.1.0, run `gnome-extensions enable focused-window@duskcurve`.
+
 ## [1.1.0] - 2026-11-17
 
 ### Changed
