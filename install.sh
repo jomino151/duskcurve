@@ -160,8 +160,31 @@ else
     # Copy the contents, not the directory: the directory itself must survive.
     cp -r "$REPO_DIR/extension/$EXT_UUID/." "$ext_target/"
 fi
-gnome-extensions enable "$EXT_UUID" || warn "could not enable the extension yet -- run" \
-    "'gnome-extensions enable $EXT_UUID' after logging back in"
+# A running Shell rejects a UUID it has not scanned yet, which is every first install.
+# Write its settings directly then, so the next login loads the extension.
+enable_extension_at_login() {
+    local enabled disabled item="'$EXT_UUID'"
+    enabled="$(gsettings get org.gnome.shell enabled-extensions)" || return 1
+    disabled="$(gsettings get org.gnome.shell disabled-extensions)" || return 1
+    # disabled-extensions wins over enabled-extensions, and uninstalling adds us to it.
+    case "$disabled" in
+        *"$item"*)
+            disabled="${disabled//"$item, "/}"
+            disabled="${disabled//", $item"/}"
+            if [ "$disabled" = "[$item]" ]; then disabled="@as []"; fi
+            gsettings set org.gnome.shell disabled-extensions "$disabled" || return 1 ;;
+    esac
+    case "$enabled" in
+        *"$item"*) return 0 ;;
+        "@as []"|"[]") enabled="[$item]" ;;
+        "["*"]") enabled="${enabled%]}, $item]" ;;
+        *) return 1 ;;
+    esac
+    gsettings set org.gnome.shell enabled-extensions "$enabled"
+}
+gnome-extensions enable "$EXT_UUID" 2>/dev/null || enable_extension_at_login \
+    || warn "could not enable the extension -- run" \
+            "'gnome-extensions enable $EXT_UUID' after logging back in"
 log "Installed the GNOME Shell extension"
 
 # --- 8. systemd unit ---------------------------------------------------------
@@ -176,6 +199,8 @@ if systemctl --user is-active --quiet "$UNIT_NAME" 2>/dev/null; then
 fi
 if [ "$START_SERVICE" = "1" ]; then
     if systemctl --user enable --now "$UNIT_NAME"; then
+        # Up to 1.1.0 the unit was wanted by default.target; `enable` leaves that link behind.
+        rm -f "$DUSKCURVE_UNIT_DIR/default.target.wants/$UNIT_NAME"
         # `enable --now` never restarts a running unit, so restart on upgrade, but only if
         # it was already up: a first install should not reset the ramps.
         if [ "$daemon_was_active" = "1" ]; then

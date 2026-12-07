@@ -11,10 +11,15 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Adw, GObject, Gtk  # noqa: E402
+from gi.repository import Adw, Gio, GLib, GObject, Gtk  # noqa: E402
 
 from duskcurve.daemon.config import Config  # noqa: E402
 from duskcurve.daemon.rules import Rule  # noqa: E402
+from duskcurve.daemon.watcher import (  # noqa: E402
+    WATCHER_BUS_NAME,
+    WATCHER_INTERFACE,
+    WATCHER_OBJECT_PATH,
+)
 from duskcurve.gui.editing import (  # noqa: E402
     add_rule,
     delete_rule,
@@ -23,6 +28,8 @@ from duskcurve.gui.editing import (  # noqa: E402
     with_rules,
 )
 from duskcurve.gui.rules_logic import (  # noqa: E402
+    _app_choices,
+    _app_names,
     _day_kelvin,
     _rule_validation_error,
     _summarize,
@@ -36,13 +43,15 @@ log = logging.getLogger("duskcurve.gui.rules_panel")
 _ACTIONS = ("disable", "force_day", "fixed")
 _BUILTIN_SCOPES = ("all", "window_monitor")
 
-_GLOB_HINT = (
-    "Case-sensitive shell glob, e.g. org.gnome.Nautilus or Gimp-*. "
-    "The app ID is the GTK application ID, else the Flatpak sandbox ID, else "
-    "WM_CLASS — so it is often not the app's visible name. Print the exact ID "
-    "for any window with:\n"
-    "gdbus monitor --session --dest org.duskcurve.WindowWatcher"
-)
+_OWN_APP_ID = "org.duskcurve.gui"
+
+
+def _installed_app_names() -> dict[str, str]:
+    # Launchable apps first, so a hidden helper entry cannot take an id from the real app.
+    apps = sorted(Gio.AppInfo.get_all(), key=lambda app: not app.should_show())
+    return _app_names(
+        (app.get_id() or "", app.get_startup_wm_class(), app.get_display_name()) for app in apps
+    )
 
 
 class _RuleRow:
@@ -58,7 +67,8 @@ class _RuleRow:
         self.rule: Rule | None = None
         self.highlighted = False
 
-        self.row = Adw.ActionRow()
+        # Plain text: an app name may contain "&".
+        self.row = Adw.ActionRow(use_markup=False)
 
         self.up_button = Gtk.Button(icon_name="go-up-symbolic")
         self.up_button.set_valign(Gtk.Align.CENTER)
@@ -87,11 +97,12 @@ class _RuleRow:
         count: int,
         matching: list[str],
         day_kelvin: float,
+        app_names: dict[str, str],
     ) -> None:
         self.index = index
         self.rule = rule
 
-        self.row.set_title(f"{index + 1}. {_summarize(rule, day_kelvin)}")
+        self.row.set_title(f"{index + 1}. {_summarize(rule, day_kelvin, app_names)}")
         if matching:
             self.row.set_subtitle("Currently active on: " + ", ".join(matching))
             if not self.highlighted:
@@ -105,6 +116,73 @@ class _RuleRow:
 
         self.up_button.set_sensitive(index > 0)
         self.down_button.set_sensitive(index < count - 1)
+
+
+class _AppPicker(Gtk.MenuButton):
+    """Menu of the currently open apps; `on_pick(glob)` gets the chosen one's app id."""
+
+    def __init__(self, on_pick) -> None:
+        super().__init__(icon_name="view-list-symbolic", tooltip_text="Choose an open app")
+        self._on_pick = on_pick
+        self.set_valign(Gtk.Align.CENTER)
+        self.add_css_class("flat")
+
+        self._message = Gtk.Label(wrap=True, max_width_chars=28)
+        self._list_box = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        self._list_box.set_placeholder(self._message)
+        self._list_box.connect("row-activated", self._on_row_activated)
+
+        scroller = Gtk.ScrolledWindow(
+            hscrollbar_policy=Gtk.PolicyType.NEVER,
+            propagate_natural_height=True,
+            propagate_natural_width=True,
+            max_content_height=320,
+            child=self._list_box,
+        )
+        popover = Gtk.Popover(child=scroller)
+        popover.add_css_class("menu")
+        popover.connect("show", self._on_show)
+        self.set_popover(popover)
+
+    def _on_show(self, _popover: Gtk.Popover) -> None:
+        self._list_box.remove_all()
+        self._message.set_label("Loading…")
+        # Async: the Shell answers this, and a blocked GUI would freeze with it.
+        Gio.bus_get_sync(Gio.BusType.SESSION, None).call(
+            WATCHER_BUS_NAME,
+            WATCHER_OBJECT_PATH,
+            WATCHER_INTERFACE,
+            "ListApps",
+            None,
+            GLib.VariantType.new("(a(ss))"),
+            Gio.DBusCallFlags.NONE,
+            2000,
+            None,
+            self._on_apps,
+        )
+
+    def _on_apps(self, connection: Gio.DBusConnection, result: Gio.AsyncResult) -> None:
+        self._list_box.remove_all()
+        try:
+            (apps,) = connection.call_finish(result).unpack()
+        except GLib.Error as exc:
+            log.info("could not list open apps: %s", exc)
+            if exc.matches(Gio.dbus_error_quark(), Gio.DBusError.UNKNOWN_METHOD):
+                # Extension older than version 3: the Shell loads new code only at login.
+                self._message.set_label("Log out and back in to see open apps here.")
+            else:
+                self._message.set_label("The Duskcurve shell extension is not running.")
+            return
+        self._message.set_label("No open apps")
+        for name, app_glob in _app_choices(apps, _OWN_APP_ID):
+            label = Gtk.Label(label=name, xalign=0)
+            row = Gtk.ListBoxRow(child=label, tooltip_text=app_glob)
+            row.app_glob = app_glob
+            self._list_box.append(row)
+
+    def _on_row_activated(self, _list_box: Gtk.ListBox, row: Gtk.ListBoxRow) -> None:
+        self.popdown()
+        self._on_pick(row.app_glob)
 
 
 class _RuleDialog(Adw.Dialog):
@@ -137,16 +215,13 @@ class _RuleDialog(Adw.Dialog):
         page.set_margin_start(12)
         page.set_margin_end(12)
 
-        # Own group so the hint can render: Adw.EntryRow has no subtitle, so a group
-        # description is the only place for per-field text.
-        match_group = Adw.PreferencesGroup(description=_GLOB_HINT)
+        group = Adw.PreferencesGroup()
 
-        self._glob_row = Adw.EntryRow(title="App ID glob (empty = any app)")
+        self._glob_row = Adw.EntryRow(title="App (empty = any app)")
         if rule is not None and rule.match_app_glob:
             self._glob_row.set_text(rule.match_app_glob)
-        match_group.add(self._glob_row)
-
-        group = Adw.PreferencesGroup()
+        self._glob_row.add_suffix(_AppPicker(self._glob_row.set_text))
+        group.add(self._glob_row)
 
         self._fullscreen_row = Adw.SwitchRow(title="Fullscreen only")
         self._fullscreen_row.set_active(rule.match_fullscreen if rule is not None else False)
@@ -188,7 +263,6 @@ class _RuleDialog(Adw.Dialog):
         self._scope_labels = scope_labels
         self._update_kelvin_sensitivity()
 
-        page.append(match_group)
         page.append(group)
 
         self._error_label = Gtk.Label(label="")
@@ -256,6 +330,8 @@ class RulesView(Gtk.Box):
 
         self._rendering = False
         self._dialog_open = False
+        # Cached: _render() runs on every poll. Reloaded when the rule dialog closes.
+        self._app_names = _installed_app_names()
         # One persistent row per rule, in config order.
         self._rows: list[_RuleRow] = []
 
@@ -264,12 +340,7 @@ class RulesView(Gtk.Box):
         self.set_margin_start(12)
         self.set_margin_end(12)
 
-        header = Gtk.Label(
-            label=(
-                "Rules are checked top to bottom -- the first matching rule wins, "
-                "the rest are ignored."
-            )
-        )
+        header = Gtk.Label(label="Rules are checked top to bottom")
         header.set_wrap(True)
         header.set_xalign(0)
         header.add_css_class("dim-label")
@@ -345,7 +416,9 @@ class RulesView(Gtk.Box):
         day_kelvin = _day_kelvin(cfg)
         for index, rule in enumerate(cfg.rules):
             matching = sorted(connector for connector, i in winners.items() if i == index)
-            self._rows[index].update(index, rule, len(cfg.rules), matching, day_kelvin)
+            self._rows[index].update(
+                index, rule, len(cfg.rules), matching, day_kelvin, self._app_names
+            )
 
     def _live_index(self, row: _RuleRow) -> int | None:
         """The row's index, or None if the row no longer describes the config.
@@ -391,6 +464,7 @@ class RulesView(Gtk.Box):
 
     def _on_dialog_closed(self, _dialog: Adw.Dialog) -> None:
         self._dialog_open = False
+        self._app_names = _installed_app_names()
         self._render()
 
     def _on_dialog_save(self, rule: Rule, index: int | None, dialog: _RuleDialog) -> None:

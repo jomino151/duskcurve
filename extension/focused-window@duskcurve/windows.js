@@ -1,4 +1,13 @@
 import Meta from 'gi://Meta';
+import Shell from 'gi://Shell';
+
+// The id rules match against.
+export function windowAppId(win) {
+    return win.get_gtk_application_id() ??
+        win.get_sandboxed_app_id() ??
+        win.get_wm_class() ??
+        '';
+}
 
 /**
  * Tracks every Meta.Window so the extension can publish all visible fullscreen
@@ -120,6 +129,32 @@ export class WindowTracker {
         }
 
         return result;
+    }
+
+    // [app_id, name] for every open app window, on any workspace, one entry per id.
+    openApps() {
+        const names = new Map();
+
+        for (const win of this._windows.keys()) {
+            try {
+                if (win.get_window_type() !== Meta.WindowType.NORMAL ||
+                    win.is_override_redirect() ||
+                    win.is_skip_taskbar())
+                    continue;
+
+                const appId = windowAppId(win);
+                if (appId.trim() === '' || names.has(appId))
+                    continue;
+
+                const app = Shell.WindowTracker.get_default().get_window_app(win);
+                // Without a desktop file the Shell's name is often just "Unknown".
+                names.set(appId, !app || app.is_window_backed() ? appId : app.get_name());
+            } catch (e) {
+                console.warn(`focused-window@duskcurve: WindowTracker openApps error: ${e}`);
+            }
+        }
+
+        return [...names];
     }
 
     destroy() {

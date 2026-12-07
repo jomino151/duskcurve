@@ -1,6 +1,10 @@
 """install.sh: preflight, cairo probe, venv, console scripts."""
 
+import pytest
+
 NIGHT_LIGHT = "org.gnome.settings-daemon.plugins.color night-light-enabled"
+SHELL = "org.gnome.shell"
+EXT = "focused-window@duskcurve"
 
 
 def test_creates_the_venv_with_system_site_packages(sandbox):
@@ -230,6 +234,42 @@ def test_enables_the_extension(sandbox):
     assert any("enable focused-window@duskcurve" in c for c in sandbox.called("gnome-extensions"))
 
 
+@pytest.mark.parametrize(
+    ("enabled", "disabled", "want_enabled", "want_disabled"),
+    [
+        ("@as []", "@as []", f"['{EXT}']", "@as []"),
+        ("['a@b']", "['c@d']", f"['a@b', '{EXT}']", "['c@d']"),
+        (f"['a@b', '{EXT}']", "@as []", f"['a@b', '{EXT}']", "@as []"),
+        # Uninstalling leaves the UUID in disabled-extensions, which wins over enabled.
+        ("['a@b']", f"['{EXT}']", f"['a@b', '{EXT}']", "@as []"),
+        ("['a@b']", f"['{EXT}', 'c@d']", f"['a@b', '{EXT}']", "['c@d']"),
+        ("['a@b']", f"['c@d', '{EXT}']", f"['a@b', '{EXT}']", "['c@d']"),
+    ],
+)
+def test_first_install_enables_the_extension_for_the_next_login(
+    sandbox, enabled, disabled, want_enabled, want_disabled
+):
+    """A running Shell rejects a UUID it has not scanned, so every first install takes this path."""
+    sandbox.env["STUB_GNOME_EXTENSIONS_FAIL"] = "1"
+    sandbox.set_gsettings(SHELL, "enabled-extensions", enabled)
+    sandbox.set_gsettings(SHELL, "disabled-extensions", disabled)
+    proc = sandbox.run("install.sh", "--no-start")
+    assert sandbox.gsettings_value(SHELL, "enabled-extensions") == want_enabled
+    assert sandbox.gsettings_value(SHELL, "disabled-extensions") == want_disabled
+    assert "could not enable the extension" not in proc.stderr
+
+
+@pytest.mark.parametrize("failure", ["STUB_GSETTINGS_GET_FAIL", "STUB_GSETTINGS_SET_FAIL"])
+def test_warns_when_the_extension_cannot_be_enabled_at_all(sandbox, failure):
+    sandbox.env["STUB_GNOME_EXTENSIONS_FAIL"] = "1"
+    sandbox.env[failure] = "1"
+    sandbox.set_gsettings(SHELL, "enabled-extensions", "['a@b']")
+    sandbox.set_gsettings(SHELL, "disabled-extensions", "@as []")
+    proc = sandbox.run("install.sh", "--no-start")
+    assert f"gnome-extensions enable {EXT}" in proc.stderr
+    assert sandbox.gsettings_value(SHELL, "enabled-extensions") == "['a@b']"
+
+
 def test_installs_reloads_enables_and_starts_the_unit(sandbox):
     sandbox.run("install.sh")
     assert (sandbox.config / "systemd" / "user" / "duskcurve-daemon.service").is_file()
@@ -239,6 +279,25 @@ def test_installs_reloads_enables_and_starts_the_unit(sandbox):
     reload_at = next(i for i, c in enumerate(calls) if "daemon-reload" in c)
     enable_at = next(i for i, c in enumerate(calls) if "enable" in c)
     assert reload_at < enable_at
+
+
+def test_the_unit_starts_with_every_graphical_session(sandbox):
+    """default.target is reached once per user manager, which outlives a quick re-login, so
+    the daemon would stop at logout and never come back."""
+    sandbox.run("install.sh")
+    unit = (sandbox.config / "systemd" / "user" / "duskcurve-daemon.service").read_text()
+    assert "WantedBy=graphical-session.target" in unit.splitlines()
+    assert "PartOf=graphical-session.target" in unit.splitlines()
+
+
+def test_upgrade_removes_the_old_default_target_link(sandbox):
+    """`systemctl enable` adds the new link but leaves the one from an older unit."""
+    units = sandbox.config / "systemd" / "user"
+    old_link = units / "default.target.wants" / "duskcurve-daemon.service"
+    old_link.parent.mkdir(parents=True)
+    old_link.symlink_to(units / "duskcurve-daemon.service")
+    sandbox.run("install.sh")
+    assert not old_link.is_symlink()
 
 
 def test_no_start_installs_the_unit_but_does_not_enable_it(sandbox):

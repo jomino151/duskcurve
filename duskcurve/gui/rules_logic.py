@@ -4,6 +4,9 @@ No gi import, directly or transitively: importing Adw opens the real session bus
 caches that connection process-wide, which would defeat a test D-Bus.
 """
 
+import glob
+from collections.abc import Iterable, Mapping
+
 from duskcurve.daemon.config import Config
 from duskcurve.daemon.rules import Rule, WindowState, resolve_rules
 from duskcurve.gui.protocol import Status
@@ -16,13 +19,35 @@ def _day_kelvin(cfg: Config | None) -> float:
     return _DEFAULT_DAY_KELVIN if cfg is None else cfg.max_kelvin
 
 
-def _summarize(rule: Rule, day_kelvin: float) -> str:
+def _app_names(apps: Iterable[tuple[str, str | None, str]]) -> dict[str, str]:
+    """Map casefolded app ids to names, from installed apps' `(desktop_id, wm_class, name)`.
+
+    A window's app id is usually its desktop file's id, else its StartupWMClass. The first
+    app to claim an id keeps it, and any desktop id beats a StartupWMClass.
+    """
+    apps = list(apps)
+    names: dict[str, str] = {}
+    for desktop_id, _, name in apps:
+        names.setdefault(desktop_id.removesuffix(".desktop").casefold(), name)
+    for _, wm_class, name in apps:
+        if wm_class:
+            names.setdefault(wm_class.casefold(), name)
+    return names
+
+
+def _summarize(rule: Rule, day_kelvin: float, app_names: Mapping[str, str] | None = None) -> str:
     """A human-readable one-liner, e.g. "Fullscreen apps -> disable filter on
-    that display" or "org.gimp.* -> full daylight on all displays"."""
-    if rule.match_app_glob and rule.match_fullscreen:
-        subject = f"{rule.match_app_glob} (fullscreen)"
-    elif rule.match_app_glob:
-        subject = rule.match_app_glob
+    that display" or "org.gimp.* -> full daylight on all displays".
+
+    An app found in `app_names` is shown by name; patterns and unknown ids are shown as is."""
+    app = rule.match_app_glob
+    if app and app_names:
+        app = app_names.get(app.casefold(), app)
+
+    if app and rule.match_fullscreen:
+        subject = f"{app} (fullscreen)"
+    elif app:
+        subject = app
     elif rule.match_fullscreen:
         subject = "Fullscreen apps"
     else:
@@ -82,13 +107,26 @@ def _window_states(
     return focused, ()
 
 
+def _app_choices(apps: Iterable[tuple[str, str]], own_id: str) -> list[tuple[str, str]]:
+    """Turn the extension's `(app_id, name)` pairs into sorted `(name, glob)` picker entries.
+
+    Ids are escaped because some hold glob characters, e.g. Minecraft's "Minecraft* 1.21".
+    """
+    choices = [
+        (name.strip() or app_id, glob.escape(app_id))
+        for app_id, name in apps
+        if app_id.strip() and app_id != own_id
+    ]
+    return sorted(choices, key=lambda choice: (choice[0].casefold(), choice[1]))
+
+
 def _rule_validation_error(
     app_glob: str | None, fullscreen: bool, unfocused: bool, action: str, kelvin: int
 ) -> str | None:
     """Mirror daemon.config._validate_rule so the daemon never sees a rule it would reject."""
     if app_glob is None and not fullscreen:
         return (
-            "Set an app glob and/or enable “fullscreen only” -- otherwise this "
+            "Choose an app and/or enable “fullscreen only” -- otherwise this "
             "rule matches every window forever."
         )
     if unfocused and not fullscreen:

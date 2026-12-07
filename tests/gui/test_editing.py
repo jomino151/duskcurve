@@ -3,7 +3,7 @@ import dataclasses
 import pytest
 
 from duskcurve.daemon.config import KeypointConfig, default_config, dump_config, load_config
-from duskcurve.daemon.rules import Rule, WindowState, resolve_rules
+from duskcurve.daemon.rules import Rule, WindowState, resolve_rules, rule_matches
 from duskcurve.gui.editing import (
     add_rule,
     config_to_keypoint,
@@ -24,6 +24,8 @@ from duskcurve.gui.editing import (
 )
 from duskcurve.gui.protocol import Status, WindowStatus
 from duskcurve.gui.rules_logic import (
+    _app_choices,
+    _app_names,
     _rule_validation_error,
     _summarize,
     _window_states,
@@ -410,6 +412,44 @@ def test_edited_rules_survive_the_daemon_validator():
 
 
 # -- rules_panel helper tests ---------------------------------------------
+
+
+def test_app_choices_sorts_by_name_and_drops_blank_and_own_ids():
+    apps = [("mpv", "mpv"), ("org.gimp.GIMP", "GIMP"), (" ", "x"), ("own", "Duskcurve"), ("z", "")]
+    assert _app_choices(apps, "own") == [("GIMP", "org.gimp.GIMP"), ("mpv", "mpv"), ("z", "z")]
+
+
+@pytest.mark.parametrize("app_id", ["Minecraft* 1.21", "a[b]", "what?"])
+def test_a_picked_app_matches_only_itself(app_id):
+    [(_, app_glob)] = _app_choices([(app_id, "Game")], "own")
+    rule = Rule(action="disable", match_app_glob=app_glob)
+    assert rule_matches(rule, WindowState(app_id, False, "DP-2"))
+    assert not rule_matches(rule, WindowState(app_id + "x", False, "DP-2"))
+    assert not rule_matches(rule, WindowState("Minecraft launcher 1.21", False, "DP-2"))
+
+
+APPS = [
+    ("org.jellyfin.JellyfinDesktop.desktop", "org.jellyfin.JellyfinDesktop", "Jellyfin"),
+    ("ai.opencode.desktop.desktop", None, "OpenCode"),
+    ("codium.desktop", "VSCodium", "VSCodium"),
+    ("impostor.desktop", "codium", "Impostor"),
+]
+
+
+@pytest.mark.parametrize(
+    ("app_glob", "shown"),
+    [
+        ("org.jellyfin.JellyfinDesktop", "Jellyfin"),
+        ("ai.opencode.desktop", "OpenCode"),
+        ("vscodium", "VSCodium"),
+        ("codium", "VSCodium"),
+        ("org.jellyfin.*", "org.jellyfin.*"),
+        ("not-installed", "not-installed"),
+    ],
+)
+def test_summarize_shows_the_app_name(app_glob, shown):
+    rule = Rule(action="disable", match_app_glob=app_glob, match_fullscreen=True)
+    assert _summarize(rule, 6500.0, _app_names(APPS)).startswith(f"{shown} (fullscreen) →")
 
 
 def test_summarize_mentions_unfocused():

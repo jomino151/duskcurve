@@ -20,6 +20,9 @@ export const IFACE_XML = `
     <method name="GetWindows">
       <arg type="a(sbbs)" name="windows" direction="out"/>
     </method>
+    <method name="ListApps">
+      <arg type="a(ss)" name="apps" direction="out"/>
+    </method>
   </interface>
 </node>`;
 
@@ -48,7 +51,9 @@ function windowsEqual(a, b) {
  * The legacy focus triple and the window list are deduplicated independently.
  */
 export class WindowWatcherService {
-    constructor() {
+    // listApps() returns the open apps as [app_id, name] pairs.
+    constructor(listApps) {
+        this._listApps = listApps;
         this._state = {appId: '', fullscreen: false, connector: ''};
         this._windows = [];
         this._impl = Gio.DBusExportedObject.wrapJSObject(IFACE_XML, this);
@@ -89,6 +94,11 @@ export class WindowWatcherService {
     // D-Bus method: GetWindows() -> (a(sbbs) windows)
     GetWindows() {
         return this._windows;
+    }
+
+    // D-Bus method: ListApps() -> (a(ss) apps), on demand for the GUI's app picker.
+    ListApps() {
+        return this._listApps();
     }
 
     // Updates the tracked window set and emits FocusChanged / WindowsChanged

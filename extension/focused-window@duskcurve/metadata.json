@@ -4,6 +4,6 @@
   "description": "Publishes the focused window's app-id, fullscreen state and monitor connector on the session bus for the Duskcurve daemon.",
   "shell-version": ["50"],
   "session-modes": ["user"],
-  "version": 2,
+  "version": 3,
   "url": "https://github.com/jomino151/duskcurve"
 }
