@@ -2,7 +2,7 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import {WindowWatcherService} from './dbus.js';
 import {MonitorMap} from './monitors.js';
-import {WindowTracker} from './windows.js';
+import {WindowTracker, windowAppId} from './windows.js';
 
 export default class FocusedWindowExtension extends Extension {
     enable() {
@@ -20,7 +20,7 @@ export default class FocusedWindowExtension extends Extension {
         this._tracker = null;
 
         try {
-            this._service = new WindowWatcherService();
+            this._service = new WindowWatcherService(() => this._tracker?.openApps() ?? []);
             this._monitors = new MonitorMap();
 
             this._service.export();
@@ -105,10 +105,7 @@ export default class FocusedWindowExtension extends Extension {
         const entries = [];
 
         if (win !== null) {
-            const appId = win.get_gtk_application_id() ??
-                win.get_sandboxed_app_id() ??
-                win.get_wm_class() ??
-                '';
+            const appId = windowAppId(win);
             const fullscreen = win.is_fullscreen();
             const connector = this._monitors.connectorFor(win.get_monitor());
             entries.push([appId, fullscreen, true, connector]);
@@ -120,10 +117,7 @@ export default class FocusedWindowExtension extends Extension {
                 continue;
 
             try {
-                const appId = other.get_gtk_application_id() ??
-                    other.get_sandboxed_app_id() ??
-                    other.get_wm_class() ??
-                    '';
+                const appId = windowAppId(other);
                 const connector = this._monitors.connectorFor(other.get_monitor());
                 entries.push([appId, true, false, connector]);
             } catch (e) {

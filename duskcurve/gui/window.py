@@ -2,8 +2,6 @@
 
 Like `app.py`, it imports `gi` at module scope. `_render()` is the `AppState` subscriber and
 `state.clear_error()` notifies it again, so `_rendering` makes that nested render a no-op.
-The one-time formatting banner is driven by wrapping `state.apply_config` and watching for
-the first success; views look the method up on the instance, so they use the wrapper.
 """
 
 import logging
@@ -16,7 +14,6 @@ gi.require_version("Gio", "2.0")
 
 from gi.repository import Adw, Gio, GObject, Gtk  # noqa: E402
 
-from duskcurve.daemon.config import Config  # noqa: E402
 from duskcurve.gui.client import DaemonClient  # noqa: E402
 from duskcurve.gui.display_panel import DisplayView  # noqa: E402
 from duskcurve.gui.prefs import PreferencesDialog  # noqa: E402
@@ -37,12 +34,6 @@ _NARROW_WIDTH = "550sp"
 # width, under the narrow breakpoint; taller content scrolls per view.
 _MIN_WIDTH = 360
 _MIN_HEIGHT = 480
-
-
-_FORMATTING_BANNER_TEXT = (
-    "Duskcurve now owns this config file's formatting -- hand-written comments "
-    "and layout will not survive the next save."
-)
 
 
 def _scrolled(child: Gtk.Widget) -> Gtk.ScrolledWindow:
@@ -69,11 +60,8 @@ class DuskcurveWindow(Adw.ApplicationWindow):
         self._client = client
 
         self._rendering = False
-        self._formatting_banner_shown = False
         # A second close-request must not re-run teardown.
         self._closing = False
-
-        self._install_apply_success_hook()
 
         # -- header bar -------------------------------------------------
         header = Adw.HeaderBar()
@@ -130,10 +118,6 @@ class DuskcurveWindow(Adw.ApplicationWindow):
         breakpoint_.add_setter(self._view_switcher_bar, "reveal", True)
         self.add_breakpoint(breakpoint_)
 
-        # -- formatting banner ----------------------------------------------
-        self._banner = Adw.Banner(title=_FORMATTING_BANNER_TEXT, button_label="Got it")
-        self._banner.connect("button-clicked", self._on_banner_dismiss)
-
         # -- disconnected status page -----------------------------------
         self._status_page = Adw.StatusPage(
             icon_name="dialog-warning-symbolic",
@@ -157,12 +141,8 @@ class DuskcurveWindow(Adw.ApplicationWindow):
         self._body_stack.add_named(self._view_stack, "content")
         self._body_stack.add_named(self._status_page, "disconnected")
 
-        content_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        content_box.append(self._banner)
-        content_box.append(self._body_stack)
-
         self._toast_overlay = Adw.ToastOverlay()
-        self._toast_overlay.set_child(content_box)
+        self._toast_overlay.set_child(self._body_stack)
 
         toolbar_view = Adw.ToolbarView()
         toolbar_view.add_top_bar(header)
@@ -179,18 +159,6 @@ class DuskcurveWindow(Adw.ApplicationWindow):
         self._render()
 
     # -- construction helpers --------------------------------------------
-
-    def _install_apply_success_hook(self) -> None:
-        """Wrap apply_config to observe success without AppState knowing about the banner."""
-        original_apply_config = self._state.apply_config
-
-        def wrapped(cfg: Config) -> bool:
-            ok = original_apply_config(cfg)
-            if ok:
-                self._on_apply_success()
-            return ok
-
-        self._state.apply_config = wrapped  # type: ignore[method-assign]  # instance-level wrap
 
     def _install_actions(self) -> None:
         preferences_action = Gio.SimpleAction.new("preferences", None)
@@ -238,15 +206,6 @@ class DuskcurveWindow(Adw.ApplicationWindow):
         # Acknowledge it so a later render does not show it again. clear_error() re-enters
         # _render() synchronously; the _rendering guard makes that a no-op.
         self._state.clear_error()
-
-    def _on_apply_success(self) -> None:
-        if self._formatting_banner_shown:
-            return
-        self._formatting_banner_shown = True
-        self._banner.set_revealed(True)
-
-    def _on_banner_dismiss(self, _banner: Adw.Banner) -> None:
-        self._banner.set_revealed(False)
 
     # -- header bar handlers ------------------------------------------------
 

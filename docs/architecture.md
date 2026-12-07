@@ -14,6 +14,7 @@ flowchart LR
     gui <-->|methods, status| daemon
     ext --> watcher
     watcher -->|window state| daemon
+    watcher -->|open apps| gui
     daemon -->|SetCrtcGamma| mutter
     daemon --> gsettings
 ```

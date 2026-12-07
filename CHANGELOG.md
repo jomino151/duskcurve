@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- The rule dialog can fill in the app from a menu of open apps. Needs extension version 3, so log out and back in after upgrading.
+
+### Changed
+
+- The rule list shows app names instead of ids.
+
+### Removed
+
+- The banner about config file formatting after the first save.
+
 ### Fixed
 
 - The installer now enables the shell extension on a first install. Before, it stayed off after logging back in and window rules did nothing. If you installed 1.1.0, run `gnome-extensions enable focused-window@duskcurve`.

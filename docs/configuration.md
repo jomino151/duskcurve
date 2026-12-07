@@ -39,7 +39,7 @@ Each `[[rules]]` table is one rule. Rules need the shell extension and do nothin
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `match_app_glob` | unset | `fnmatch` glob against the window's app id, e.g. `"org.gimp.*"`. |
+| `match_app_glob` | unset | `fnmatch` glob against the window's app id, e.g. `"org.gimp.*"`. Case-sensitive. The id is the GTK application id, else the sandbox id, else `WM_CLASS`; the rule dialog can fill it in from the open apps. |
 | `match_fullscreen` | `false` | Match only fullscreen windows. |
 | `match_unfocused` | `false` | Also match a visible fullscreen window that is not focused. Requires `match_fullscreen = true` and extension version 2. |
 | `action` | required | `disable` (neutral), `force_day` (`range.max_kelvin`) or `fixed` (`action_kelvin`). |
