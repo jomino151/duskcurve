@@ -281,6 +281,25 @@ def test_installs_reloads_enables_and_starts_the_unit(sandbox):
     assert reload_at < enable_at
 
 
+def test_the_unit_starts_with_every_graphical_session(sandbox):
+    """default.target is reached once per user manager, which outlives a quick re-login, so
+    the daemon would stop at logout and never come back."""
+    sandbox.run("install.sh")
+    unit = (sandbox.config / "systemd" / "user" / "duskcurve-daemon.service").read_text()
+    assert "WantedBy=graphical-session.target" in unit.splitlines()
+    assert "PartOf=graphical-session.target" in unit.splitlines()
+
+
+def test_upgrade_removes_the_old_default_target_link(sandbox):
+    """`systemctl enable` adds the new link but leaves the one from an older unit."""
+    units = sandbox.config / "systemd" / "user"
+    old_link = units / "default.target.wants" / "duskcurve-daemon.service"
+    old_link.parent.mkdir(parents=True)
+    old_link.symlink_to(units / "duskcurve-daemon.service")
+    sandbox.run("install.sh")
+    assert not old_link.is_symlink()
+
+
 def test_no_start_installs_the_unit_but_does_not_enable_it(sandbox):
     sandbox.run("install.sh", "--no-start")
     assert (sandbox.config / "systemd" / "user" / "duskcurve-daemon.service").is_file()

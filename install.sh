@@ -199,6 +199,8 @@ if systemctl --user is-active --quiet "$UNIT_NAME" 2>/dev/null; then
 fi
 if [ "$START_SERVICE" = "1" ]; then
     if systemctl --user enable --now "$UNIT_NAME"; then
+        # Up to 1.1.0 the unit was wanted by default.target; `enable` leaves that link behind.
+        rm -f "$DUSKCURVE_UNIT_DIR/default.target.wants/$UNIT_NAME"
         # `enable --now` never restarts a running unit, so restart on upgrade, but only if
         # it was already up: a first install should not reset the ramps.
         if [ "$daemon_was_active" = "1" ]; then

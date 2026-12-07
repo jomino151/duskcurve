@@ -18,6 +18,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- The daemon starts at every login. Before, it could stay stopped after logging out and quickly back in, and it failed once at boot before GNOME Shell was ready.
 - The installer now enables the shell extension on a first install. Before, it stayed off after logging back in and window rules did nothing. If you installed 1.1.0, run `gnome-extensions enable focused-window@duskcurve`.
 
 ## [1.1.0] - 2026-11-17
